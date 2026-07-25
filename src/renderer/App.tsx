@@ -11,6 +11,7 @@ declare global {
       documents: {
         list: () => Promise<Document[]>;
         import: (filePath: string) => Promise<Document>;
+        importViaDialog: () => Promise<Document[]>;
         get: (id: string) => Promise<Document | null>;
         delete: (id: string) => Promise<boolean>;
       };
@@ -49,10 +50,15 @@ export function App() {
   }, []);
 
   const handleImport = useCallback(async () => {
-    // In a real app this would open a file dialog.
-    // For the course, we'll trigger import via the dev console or init script.
-    console.log('Import triggered - use window.knowledgeBase.documents.import(filePath)');
-  }, []);
+    try {
+      const imported = await window.knowledgeBase.documents.importViaDialog();
+      if (imported.length > 0) {
+        await refreshDocuments();
+      }
+    } catch (err) {
+      console.error('Import failed:', err);
+    }
+  }, [refreshDocuments]);
 
   const handleSelectDocument = useCallback((doc: Document) => {
     setSelectedDoc(doc);
@@ -64,6 +70,12 @@ export function App() {
       setLastResponse(response);
     } catch (err) {
       console.error('Q&A failed:', err);
+      setLastResponse({
+        answer: `Question failed: ${err instanceof Error ? err.message : String(err)}`,
+        citations: [],
+        confidence: 0,
+        timestamp: new Date().toISOString(),
+      });
     }
   }, []);
 

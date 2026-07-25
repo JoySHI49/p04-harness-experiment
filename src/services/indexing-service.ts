@@ -38,6 +38,11 @@ export class IndexingService {
         }
         const chunks = this.chunkDocument(documentId, content);
         this.persistence.writeJson(`${CHUNKS_DIR}/${documentId}.json`, chunks);
+        // Keep the index metadata in sync so getAllChunks/Q&A can find these chunks
+        const singleDocMeta =
+          this.persistence.readJson<Record<string, string[]>>(INDEX_META) ?? {};
+        singleDocMeta[documentId] = chunks.map(c => c.id);
+        this.persistence.writeJson(INDEX_META, singleDocMeta);
         logger.info('indexing.complete', { documentId, chunkCount: chunks.length });
         return this.getStatus();
       }

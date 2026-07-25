@@ -1,4 +1,5 @@
-import { IpcMain } from 'electron';
+import { dialog, IpcMain } from 'electron';
+import { Document } from '../shared/types';
 import { DocumentService } from '../services/document-service';
 import { IndexingService } from '../services/indexing-service';
 import { QaService } from '../services/qa-service';
@@ -52,6 +53,32 @@ export function registerIpcHandlers(ipcMain: IpcMain, services: Services) {
   handleWithLogging(ipcMain, IPC_CHANNELS.IMPORT_DOCUMENT, (filePath: string) =>
     documentService.importDocument(filePath)
   );
+
+  // Open a native file picker, then import and index each selected file.
+  handleWithLogging(ipcMain, IPC_CHANNELS.IMPORT_DOCUMENT_DIALOG, async () => {
+    const result = await dialog.showOpenDialog({
+      title: 'Import Documents',
+      filters: [{ name: 'Text Documents', extensions: ['txt', 'md'] }],
+      properties: ['openFile', 'multiSelections'],
+    });
+    if (result.canceled || result.filePaths.length === 0) {
+      logger.info('document.import.dialog_cancelled');
+      return [];
+    }
+
+    const imported: Document[] = [];
+    for (const filePath of result.filePaths) {
+      const doc = documentService.importDocument(filePath);
+      await indexingService.startIndexing(doc.id);
+      const chunkCount = indexingService.getChunksForDocument(doc.id).length;
+      const updated = documentService.updateDocument(doc.id, {
+        status: 'indexed',
+        chunks: chunkCount,
+      });
+      imported.push(updated ?? doc);
+    }
+    return imported;
+  });
 
   handleWithLogging(ipcMain, IPC_CHANNELS.GET_DOCUMENT, (id: string) =>
     documentService.getDocument(id)
