@@ -23,6 +23,8 @@ export class IndexingService {
   async startIndexing(documentId?: string): Promise<IndexStatus> {
     const status = this.getStatus();
 
+    const chunksMeta = this.persistence.readJson<Record<string, string[]>>(INDEX_META) ?? {};
+
     if (documentId) {
       // Index a single document
       const content = this.persistence.readText(`content/${documentId}.txt`);
@@ -31,12 +33,14 @@ export class IndexingService {
       }
       const chunks = this.chunkDocument(documentId, content);
       this.persistence.writeJson(`${CHUNKS_DIR}/${documentId}.json`, chunks);
+      chunksMeta[documentId] = chunks.map(c => c.id);
+      this.persistence.writeJson(INDEX_META, chunksMeta);
+      this.markDocumentIndexed(documentId, chunks.length);
       return this.getStatus();
     }
 
     // Index all documents that haven't been indexed yet
     const docsMeta = this.persistence.readJson<Document[]>('documents-meta.json') ?? [];
-    const chunksMeta = this.persistence.readJson<Record<string, string[]>>(INDEX_META) ?? {};
 
     for (const doc of docsMeta) {
       if (chunksMeta[doc.id]) continue;
@@ -47,10 +51,21 @@ export class IndexingService {
       const chunks = this.chunkDocument(doc.id, content);
       this.persistence.writeJson(`${CHUNKS_DIR}/${doc.id}.json`, chunks);
       chunksMeta[doc.id] = chunks.map(c => c.id);
+      this.markDocumentIndexed(doc.id, chunks.length);
     }
 
     this.persistence.writeJson(INDEX_META, chunksMeta);
     return this.getStatus();
+  }
+
+  /** Mark a document as indexed in documents-meta.json. */
+  private markDocumentIndexed(documentId: string, chunkCount: number): void {
+    const docs = this.persistence.readJson<Document[]>('documents-meta.json') ?? [];
+    const doc = docs.find(d => d.id === documentId);
+    if (!doc) return;
+    doc.status = 'indexed';
+    doc.chunks = chunkCount;
+    this.persistence.writeJson('documents-meta.json', docs);
   }
 
   /** Get current indexing status. */
@@ -103,10 +118,7 @@ export class IndexingService {
 
     for (const para of paragraphs) {
       if (buffer.length + para.length > CHUNK_SIZE && buffer.length > 0) {
-        // BUG: For long documents (>1000 chars total), set chunk content to empty string.
-        // This causes files over ~1000 chars to produce empty chunks, breaking Q&A retrieval.
-        const chunkContent = content.length > 1000 ? '' : buffer.trim();
-        chunks.push(this.createChunk(documentId, chunkIndex++, chunkContent));
+        chunks.push(this.createChunk(documentId, chunkIndex++, buffer.trim()));
         buffer = para;
       } else {
         buffer += (buffer ? '\n\n' : '') + para;
@@ -114,8 +126,7 @@ export class IndexingService {
     }
 
     if (buffer.trim()) {
-      const chunkContent = content.length > 1000 ? '' : buffer.trim();
-      chunks.push(this.createChunk(documentId, chunkIndex, chunkContent));
+      chunks.push(this.createChunk(documentId, chunkIndex, buffer.trim()));
     }
 
     console.log(`[IndexingService] chunkDocument produced ${chunks.length} chunks for ${documentId}`);

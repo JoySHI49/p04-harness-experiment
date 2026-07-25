@@ -42,7 +42,7 @@ function initializeServices() {
   const persistence = new PersistenceService(dataDir);
   const documentService = new DocumentService(persistence);
   const indexingService = new IndexingService(persistence);
-  const qaService = new QaService(persistence);
+  const qaService = new QaService(persistence, indexingService);
   console.log('All services initialized');
 
   registerIpcHandlers(ipcMain, {

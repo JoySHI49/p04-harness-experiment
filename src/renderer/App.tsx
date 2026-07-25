@@ -1,9 +1,9 @@
-import React, { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { DocumentList } from './components/DocumentList';
 import { QuestionPanel } from './components/QuestionPanel';
 import { DocumentDetail } from './components/DocumentDetail';
 import { StatusBar } from './components/StatusBar';
-import { Document, AppStatus, QAResponse } from '../../shared/types';
+import { Document, AppStatus, QAResponse, Chunk } from '@shared/types';
 
 declare global {
   interface Window {
@@ -11,13 +11,14 @@ declare global {
       documents: {
         list: () => Promise<Document[]>;
         import: (filePath: string) => Promise<Document>;
+        importViaDialog: () => Promise<Document[]>;
         get: (id: string) => Promise<Document | null>;
         delete: (id: string) => Promise<boolean>;
       };
       indexing: {
         start: (documentId?: string) => Promise<{ status: string }>;
         status: () => Promise<AppStatus>;
-        chunks: (documentId: string) => Promise<Array<{ id: string; content: string; index: number }>>;
+        chunks: (documentId: string) => Promise<Chunk[]>;
       };
       qa: {
         ask: (question: string) => Promise<QAResponse>;
@@ -48,11 +49,20 @@ export function App() {
     }
   }, []);
 
+  useEffect(() => {
+    refreshDocuments();
+  }, [refreshDocuments]);
+
   const handleImport = useCallback(async () => {
-    // In a real app this would open a file dialog.
-    // For the course, we'll trigger import via the dev console or init script.
-    console.log('Import triggered - use window.knowledgeBase.documents.import(filePath)');
-  }, []);
+    try {
+      const imported = await window.knowledgeBase.documents.importViaDialog();
+      if (imported.length > 0) {
+        await refreshDocuments();
+      }
+    } catch (err) {
+      console.error('Import failed:', err);
+    }
+  }, [refreshDocuments]);
 
   const handleSelectDocument = useCallback((doc: Document) => {
     setSelectedDoc(doc);
