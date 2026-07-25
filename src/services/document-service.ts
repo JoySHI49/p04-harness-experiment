@@ -3,6 +3,7 @@ import * as path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { Document } from '../shared/types';
 import { PersistenceService } from './persistence-service';
+import { logger, serializeError } from './logger';
 
 const DOCUMENTS_META = 'documents-meta.json';
 
@@ -21,35 +22,48 @@ export class DocumentService {
 
   /** Import a file from the given path. */
   importDocument(filePath: string): Document {
-    if (!fs.existsSync(filePath)) {
-      throw new Error(`File not found: ${filePath}`);
+    logger.info('document.import.start', { filePath });
+
+    try {
+      if (!fs.existsSync(filePath)) {
+        throw new Error(`File not found: ${filePath}`);
+      }
+
+      const filename = path.basename(filePath);
+      const content = fs.readFileSync(filePath, 'utf-8');
+      const stats = fs.statSync(filePath);
+
+      const doc: Document = {
+        id: uuidv4(),
+        title: filename.replace(/\.[^.]+$/, ''),
+        filename,
+        importedAt: new Date().toISOString(),
+        size: stats.size,
+        status: 'imported',
+      };
+
+      // Copy file to data directory
+      this.persistence.copyFileToDocuments(filePath, filename);
+
+      // Store content for indexing
+      this.persistence.writeText(`content/${doc.id}.txt`, content);
+
+      // Update metadata
+      const docs = this.listDocuments();
+      docs.push(doc);
+      this.persistence.writeJson(DOCUMENTS_META, docs);
+
+      logger.info('document.import.success', {
+        documentId: doc.id,
+        filename,
+        size: stats.size,
+        contentLength: content.length,
+      });
+      return doc;
+    } catch (err) {
+      logger.error('document.import.failed', { filePath, ...serializeError(err) });
+      throw err;
     }
-
-    const filename = path.basename(filePath);
-    const content = fs.readFileSync(filePath, 'utf-8');
-    const stats = fs.statSync(filePath);
-
-    const doc: Document = {
-      id: uuidv4(),
-      title: filename.replace(/\.[^.]+$/, ''),
-      filename,
-      importedAt: new Date().toISOString(),
-      size: stats.size,
-      status: 'imported',
-    };
-
-    // Copy file to data directory
-    this.persistence.copyFileToDocuments(filePath, filename);
-
-    // Store content for indexing
-    this.persistence.writeText(`content/${doc.id}.txt`, content);
-
-    // Update metadata
-    const docs = this.listDocuments();
-    docs.push(doc);
-    this.persistence.writeJson(DOCUMENTS_META, docs);
-
-    return doc;
   }
 
   /** Get a single document by ID. */
@@ -78,12 +92,16 @@ export class DocumentService {
   deleteDocument(id: string): boolean {
     const docs = this.listDocuments();
     const doc = docs.find(d => d.id === id);
-    if (!doc) return false;
+    if (!doc) {
+      logger.warn('document.delete.not_found', { documentId: id });
+      return false;
+    }
 
     this.persistence.deleteFromDocuments(doc.filename);
 
     const updated = docs.filter(d => d.id !== id);
     this.persistence.writeJson(DOCUMENTS_META, updated);
+    logger.info('document.delete.success', { documentId: id, filename: doc.filename });
     return true;
   }
 }

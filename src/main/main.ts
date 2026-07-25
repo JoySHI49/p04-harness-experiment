@@ -5,6 +5,7 @@ import { DocumentService } from '../services/document-service';
 import { QaService } from '../services/qa-service';
 import { IndexingService } from '../services/indexing-service';
 import { PersistenceService } from '../services/persistence-service';
+import { logger, serializeError } from '../services/logger';
 
 let mainWindow: BrowserWindow | null = null;
 
@@ -33,28 +34,50 @@ function createWindow() {
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
+
+  logger.info('window.created', { isDev });
 }
 
 function initializeServices() {
-  console.log('Initializing services...');
   const dataDir = path.join(app.getPath('userData'), 'knowledge-base-data');
-  console.log('Data directory:', dataDir);
-  const persistence = new PersistenceService(dataDir);
-  const documentService = new DocumentService(persistence);
-  const indexingService = new IndexingService(persistence);
-  const qaService = new QaService(persistence);
-  console.log('All services initialized');
-
-  registerIpcHandlers(ipcMain, {
-    documentService,
-    indexingService,
-    qaService,
+  logger.init(path.join(dataDir, 'logs'));
+  logger.info('app.starting', {
+    version: app.getVersion(),
+    dataDir,
+    logFile: logger.getLogFile(),
+    platform: process.platform,
   });
+
+  try {
+    const persistence = new PersistenceService(dataDir);
+    const documentService = new DocumentService(persistence);
+    const indexingService = new IndexingService(persistence);
+    const qaService = new QaService(persistence);
+    logger.info('services.initialized');
+
+    registerIpcHandlers(ipcMain, {
+      documentService,
+      indexingService,
+      qaService,
+    });
+  } catch (err) {
+    logger.error('services.init_failed', serializeError(err));
+    throw err;
+  }
 }
+
+process.on('uncaughtException', err => {
+  logger.error('process.uncaught_exception', serializeError(err));
+});
+
+process.on('unhandledRejection', reason => {
+  logger.error('process.unhandled_rejection', serializeError(reason));
+});
 
 app.whenReady().then(() => {
   initializeServices();
   createWindow();
+  logger.info('app.ready');
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

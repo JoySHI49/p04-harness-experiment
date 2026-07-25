@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { Chunk, Document } from '../shared/types';
 import { PersistenceService } from './persistence-service';
+import { logger, serializeError } from './logger';
 
 const INDEX_META = 'index-meta.json';
 const CHUNKS_DIR = 'chunks';
@@ -22,35 +23,65 @@ export class IndexingService {
   /** Start indexing documents. If documentId is provided, index only that document. */
   async startIndexing(documentId?: string): Promise<IndexStatus> {
     const status = this.getStatus();
+    logger.info('indexing.start', { documentId: documentId ?? null });
 
-    if (documentId) {
-      // Index a single document
-      const content = this.persistence.readText(`content/${documentId}.txt`);
-      if (!content) {
-        return { ...status, status: 'error' };
+    try {
+      if (documentId) {
+        // Index a single document
+        const content = this.persistence.readText(`content/${documentId}.txt`);
+        if (!content) {
+          logger.error('indexing.failed', {
+            documentId,
+            reason: 'content file missing or empty',
+          });
+          return { ...status, status: 'error' };
+        }
+        const chunks = this.chunkDocument(documentId, content);
+        this.persistence.writeJson(`${CHUNKS_DIR}/${documentId}.json`, chunks);
+        logger.info('indexing.complete', { documentId, chunkCount: chunks.length });
+        return this.getStatus();
       }
-      const chunks = this.chunkDocument(documentId, content);
-      this.persistence.writeJson(`${CHUNKS_DIR}/${documentId}.json`, chunks);
+
+      // Index all documents that haven't been indexed yet
+      const docsMeta = this.persistence.readJson<Document[]>('documents-meta.json') ?? [];
+      const chunksMeta = this.persistence.readJson<Record<string, string[]>>(INDEX_META) ?? {};
+      let indexedCount = 0;
+      let skippedNoContent = 0;
+
+      for (const doc of docsMeta) {
+        if (chunksMeta[doc.id]) continue;
+
+        const content = this.persistence.readText(`content/${doc.id}.txt`);
+        if (!content) {
+          skippedNoContent++;
+          logger.warn('indexing.document.skipped', {
+            documentId: doc.id,
+            reason: 'content file missing or empty',
+          });
+          continue;
+        }
+
+        const chunks = this.chunkDocument(doc.id, content);
+        this.persistence.writeJson(`${CHUNKS_DIR}/${doc.id}.json`, chunks);
+        chunksMeta[doc.id] = chunks.map(c => c.id);
+        indexedCount++;
+      }
+
+      this.persistence.writeJson(INDEX_META, chunksMeta);
+      logger.info('indexing.complete', {
+        documentId: null,
+        indexedCount,
+        skippedNoContent,
+        totalDocuments: docsMeta.length,
+      });
       return this.getStatus();
+    } catch (err) {
+      logger.error('indexing.failed', {
+        documentId: documentId ?? null,
+        ...serializeError(err),
+      });
+      throw err;
     }
-
-    // Index all documents that haven't been indexed yet
-    const docsMeta = this.persistence.readJson<Document[]>('documents-meta.json') ?? [];
-    const chunksMeta = this.persistence.readJson<Record<string, string[]>>(INDEX_META) ?? {};
-
-    for (const doc of docsMeta) {
-      if (chunksMeta[doc.id]) continue;
-
-      const content = this.persistence.readText(`content/${doc.id}.txt`);
-      if (!content) continue;
-
-      const chunks = this.chunkDocument(doc.id, content);
-      this.persistence.writeJson(`${CHUNKS_DIR}/${doc.id}.json`, chunks);
-      chunksMeta[doc.id] = chunks.map(c => c.id);
-    }
-
-    this.persistence.writeJson(INDEX_META, chunksMeta);
-    return this.getStatus();
   }
 
   /** Get current indexing status. */
@@ -96,7 +127,11 @@ export class IndexingService {
     // Split on double newlines (paragraphs)
     const paragraphs = content.split(/\n\s*\n/).filter(p => p.trim().length > 0);
 
-    console.log(`[IndexingService] chunkDocument called for ${documentId}, content length=${content.length}`);
+    logger.info('indexing.chunk.start', {
+      documentId,
+      contentLength: content.length,
+      paragraphCount: paragraphs.length,
+    });
 
     let buffer = '';
     let chunkIndex = 0;
@@ -118,7 +153,21 @@ export class IndexingService {
       chunks.push(this.createChunk(documentId, chunkIndex, chunkContent));
     }
 
-    console.log(`[IndexingService] chunkDocument produced ${chunks.length} chunks for ${documentId}`);
+    const emptyChunks = chunks.filter(c => c.content.length === 0).length;
+    if (emptyChunks > 0) {
+      // Empty chunks are unusable for retrieval — surface this loudly.
+      logger.warn('indexing.chunk.empty_content', {
+        documentId,
+        emptyChunks,
+        totalChunks: chunks.length,
+        contentLength: content.length,
+      });
+    }
+    logger.info('indexing.chunk.complete', {
+      documentId,
+      chunkCount: chunks.length,
+      emptyChunks,
+    });
     return chunks;
   }
 

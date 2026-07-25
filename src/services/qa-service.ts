@@ -1,6 +1,7 @@
 import { QAResponse, QAHistory, Citation, Chunk } from '../shared/types';
 import { PersistenceService } from './persistence-service';
 import { IndexingService } from './indexing-service';
+import { logger, serializeError } from './logger';
 
 const QA_HISTORY_FILE = 'qa-history.json';
 
@@ -48,6 +49,21 @@ export class QaService {
 
   /** Ask a question and get a grounded answer with citations. */
   async ask(question: string): Promise<QAResponse> {
+    const start = Date.now();
+    logger.info('qa.ask.start', { questionLength: question.length });
+
+    try {
+      return await this.doAsk(question, start);
+    } catch (err) {
+      logger.error('qa.ask.failed', {
+        durationMs: Date.now() - start,
+        ...serializeError(err),
+      });
+      throw err;
+    }
+  }
+
+  private async doAsk(question: string, start: number): Promise<QAResponse> {
     // Simulate processing delay
     await new Promise(resolve => setTimeout(resolve, 100 + Math.random() * 400));
 
@@ -99,6 +115,12 @@ export class QaService {
     // Save to history
     this.saveToHistory(question, response);
 
+    logger.info('qa.ask.complete', {
+      durationMs: Date.now() - start,
+      totalChunks: chunks.length,
+      citationCount: citations.length,
+      confidence: response.confidence,
+    });
     return response;
   }
 

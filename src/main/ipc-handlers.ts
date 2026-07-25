@@ -3,6 +3,7 @@ import { DocumentService } from '../services/document-service';
 import { IndexingService } from '../services/indexing-service';
 import { QaService } from '../services/qa-service';
 import { IPC_CHANNELS } from '../shared/types';
+import { logger, serializeError } from '../services/logger';
 
 export interface Services {
   documentService: DocumentService;
@@ -10,51 +11,79 @@ export interface Services {
   qaService: QaService;
 }
 
+/**
+ * Register an IPC handler with structured logging: every call logs duration,
+ * every failure logs the error before rethrowing to the renderer.
+ * Set quiet=true for high-frequency polling channels to skip success logs.
+ */
+function handleWithLogging(
+  ipcMain: IpcMain,
+  channel: string,
+  fn: (...args: any[]) => unknown,
+  options: { quiet?: boolean } = {}
+) {
+  ipcMain.handle(channel, async (_event, ...args: any[]) => {
+    const start = Date.now();
+    try {
+      const result = await fn(...args);
+      if (!options.quiet) {
+        logger.info('ipc.handled', { channel, durationMs: Date.now() - start });
+      }
+      return result;
+    } catch (err) {
+      logger.error('ipc.failed', {
+        channel,
+        durationMs: Date.now() - start,
+        ...serializeError(err),
+      });
+      throw err;
+    }
+  });
+}
+
 export function registerIpcHandlers(ipcMain: IpcMain, services: Services) {
   const { documentService, indexingService, qaService } = services;
 
   // Document operations
-  ipcMain.handle(IPC_CHANNELS.LIST_DOCUMENTS, async () => {
-    console.log('IPC: LIST_DOCUMENTS');
-    return documentService.listDocuments();
-  });
+  handleWithLogging(ipcMain, IPC_CHANNELS.LIST_DOCUMENTS, () =>
+    documentService.listDocuments()
+  );
 
-  ipcMain.handle(IPC_CHANNELS.IMPORT_DOCUMENT, async (_event, filePath: string) => {
-    console.log('IPC: IMPORT_DOCUMENT', filePath);
-    return documentService.importDocument(filePath);
-  });
+  handleWithLogging(ipcMain, IPC_CHANNELS.IMPORT_DOCUMENT, (filePath: string) =>
+    documentService.importDocument(filePath)
+  );
 
-  ipcMain.handle(IPC_CHANNELS.GET_DOCUMENT, async (_event, id: string) => {
-    console.log('IPC: GET_DOCUMENT', id);
-    return documentService.getDocument(id);
-  });
+  handleWithLogging(ipcMain, IPC_CHANNELS.GET_DOCUMENT, (id: string) =>
+    documentService.getDocument(id)
+  );
 
-  ipcMain.handle(IPC_CHANNELS.DELETE_DOCUMENT, async (_event, id: string) => {
-    console.log('IPC: DELETE_DOCUMENT', id);
-    return documentService.deleteDocument(id);
-  });
+  handleWithLogging(ipcMain, IPC_CHANNELS.DELETE_DOCUMENT, (id: string) =>
+    documentService.deleteDocument(id)
+  );
 
   // Indexing
-  ipcMain.handle(IPC_CHANNELS.START_INDEXING, async (_event, documentId?: string) => {
-    console.log('IPC: START_INDEXING', documentId);
-    return indexingService.startIndexing(documentId);
-  });
+  handleWithLogging(ipcMain, IPC_CHANNELS.START_INDEXING, (documentId?: string) =>
+    indexingService.startIndexing(documentId)
+  );
 
-  ipcMain.handle(IPC_CHANNELS.GET_INDEXING_STATUS, async () => {
-    return indexingService.getStatus();
-  });
+  handleWithLogging(
+    ipcMain,
+    IPC_CHANNELS.GET_INDEXING_STATUS,
+    () => indexingService.getStatus(),
+    { quiet: true }
+  );
 
-  ipcMain.handle(IPC_CHANNELS.GET_CHUNKS, async (_event, documentId: string) => {
-    return indexingService.getChunksForDocument(documentId);
-  });
+  handleWithLogging(
+    ipcMain,
+    IPC_CHANNELS.GET_CHUNKS,
+    (documentId: string) => indexingService.getChunksForDocument(documentId),
+    { quiet: true }
+  );
 
   // Q&A
-  ipcMain.handle(IPC_CHANNELS.ASK_QUESTION, async (_event, question: string) => {
-    console.log('IPC: ASK_QUESTION', question);
-    return qaService.ask(question);
-  });
+  handleWithLogging(ipcMain, IPC_CHANNELS.ASK_QUESTION, (question: string) =>
+    qaService.ask(question)
+  );
 
-  ipcMain.handle(IPC_CHANNELS.GET_HISTORY, async () => {
-    return qaService.getHistory();
-  });
+  handleWithLogging(ipcMain, IPC_CHANNELS.GET_HISTORY, () => qaService.getHistory());
 }
