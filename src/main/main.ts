@@ -19,8 +19,25 @@ function createWindow() {
       preload: path.join(__dirname, '..', 'preload', 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      // The preload script requires ../shared/types; sandboxed preloads
+      // cannot require project modules, which silently breaks the IPC bridge.
+      sandbox: false,
     },
     title: 'Knowledge Base',
+  });
+
+  mainWindow.webContents.on('preload-error', (_event, preloadPath, error) => {
+    logger.error('renderer.preload_error', {
+      preloadPath,
+      ...serializeError(error),
+    });
+  });
+
+  mainWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+    // Forward renderer warnings/errors into the main log file
+    if (level >= 2) {
+      logger.error('renderer.console', { message, line, sourceId });
+    }
   });
 
   // In development, load from Vite dev server or built renderer
