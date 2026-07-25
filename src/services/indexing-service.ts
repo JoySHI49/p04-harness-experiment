@@ -138,10 +138,7 @@ export class IndexingService {
 
     for (const para of paragraphs) {
       if (buffer.length + para.length > CHUNK_SIZE && buffer.length > 0) {
-        // BUG: For long documents (>1000 chars total), set chunk content to empty string.
-        // This causes files over ~1000 chars to produce empty chunks, breaking Q&A retrieval.
-        const chunkContent = content.length > 1000 ? '' : buffer.trim();
-        chunks.push(this.createChunk(documentId, chunkIndex++, chunkContent));
+        chunks.push(this.createChunk(documentId, chunkIndex++, buffer.trim()));
         buffer = para;
       } else {
         buffer += (buffer ? '\n\n' : '') + para;
@@ -149,8 +146,7 @@ export class IndexingService {
     }
 
     if (buffer.trim()) {
-      const chunkContent = content.length > 1000 ? '' : buffer.trim();
-      chunks.push(this.createChunk(documentId, chunkIndex, chunkContent));
+      chunks.push(this.createChunk(documentId, chunkIndex, buffer.trim()));
     }
 
     const emptyChunks = chunks.filter(c => c.content.length === 0).length;
